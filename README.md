@@ -40,7 +40,7 @@ GOneF uses visual queries to read semantic tokens in one direction. Graph-only s
 | `grsf_extract/` | Graph construction, bounding-box transforms and grounding masks |
 | `grsf_eval/` | Decoding, evaluation loaders, official metric wrappers and SPICE setup |
 | Root Python scripts | Preprocessing, CE, GNN pretraining, Frozen CE, SCST, evaluation, aggregation and inference |
-| `launchers/` | Three Windows PowerShell suite launchers |
+| `launchers/` | Four Windows PowerShell suite launchers |
 | `tests/` | Unit tests and synthetic integration tests |
 | `RelTR/` | Third-party source required by the scene-graph extractor |
 
@@ -239,10 +239,10 @@ The launchers select variants/seeds and handle existing runs. They target the re
 .\launchers\GRSF_Train_Evaluate_3Seeds.ps1 -Stage Train -Variants A11 -Seeds 49,206,1404 -Resume -Python $py
 .\launchers\Run_GRSF_Frozen_5Epoch_3Seeds.ps1 -Stage Train -Variants A11 -Seeds 49,206,1404 -Resume -Python $py
 .\launchers\Run_GRSF_SCST_EndToEnd_3Seeds.ps1 -Variants A11 -Seeds 49,206,1404 -Python $py
-.\launchers\Run_GRSF_SCST_EndToEnd_3Seeds.ps1 -Frozen -Variants A11 -Seeds 49,206,1404 -Python $py
+.\launchers\Run_GRSF_SCST_Frozen_3Seeds.ps1 -Variants A11 -Seeds 49,206,1404 -Python $py
 ```
 
-CE/Frozen launchers accept `-Stage Train`, `Evaluate` or `Both`, a split and a metric profile. CE accepts cider/core/full, while the Frozen suite accepts core/full. The SCST launcher supports `-Frozen`, `-CeRoot`, `-CheckpointName` and `-OutputRoot`. It skips completed SCST runs before requiring the CE checkpoint.
+CE/Frozen launchers accept `-Stage Train`, `Evaluate` or `Both`, a split and a metric profile. CE accepts cider/core/full, while the Frozen suite accepts core/full. Run Frozen SCST directly with `Run_GRSF_SCST_Frozen_3Seeds.ps1`. Its defaults are the Frozen CE suite, variants A10/A11/B1/B2/B3 and seeds 49/206/1404. It shares the SCST implementation, automatically resumes last.pt and skips completed runs. The SCST launcher supports `-Frozen`, `-CeRoot`, `-CheckpointName` and `-OutputRoot`. It skips completed SCST runs before requiring the CE checkpoint.
 
 ## 7. Resume and checkpoint provenance
 
@@ -272,78 +272,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Aggregation failed' }
 
 Aggregation writes per-seed values and mean/sample SD (`ddof=1`). Three-seed reports require all three seeds. JSON metrics use their native scale. The presentation tables below multiply all metrics by 100.
 
-## 9. Recorded results
-
-Source: the supplied workbook **Kết quả GRSF.xlsx**, sheet **Kết quả GRSF Mean STD**. Values below are copied from its mean/SD blocks with the new model names. All eight metrics are displayed on a **100-times-native scale**, as in the workbook. For example, CIDEr 133.32 corresponds to native CIDEr 1.3332.
-
-The experiment seeds are 49, 206 and 1404. The mean and sample SD use three seeds. The per-seed sheet contains the detailed records. Summary values were checked against those rounded records where available, allowing for displayed rounding. The Frozen tables reuse Baseline, BiDirF and SBiF controls, which have no GNN. No new evaluation was run to populate these tables.
-
-The existing protocol files identify Karpathy test with 5,000 images, beam 2, length penalty 0.8 and 31 generated tokens. Matching protocol and checkpoint hashes are required to reproduce an individual row.
-
-### End-to-end CE
-
-Source range / Vùng nguồn: `Kết quả GRSF Mean STD!A25:I32`.
-
-| Model | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | METEOR | ROUGE-L | CIDEr | SPICE |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Baseline (B0) | 75.95 ± 0.24 | 59.81 ± 0.23 | 45.74 ± 0.13 | 34.68 ± 0.20 | 28.31 ± 0.20 | 56.78 ± 0.21 | 116.91 ± 0.70 | 21.71 ± 0.10 |
-| Graph-only (B1) | 73.15 ± 0.36 | 56.63 ± 0.44 | 42.76 ± 0.42 | 32.18 ± 0.48 | 26.94 ± 0.18 | 54.84 ± 0.33 | 106.37 ± 0.30 | 19.99 ± 0.20 |
-| GConcat (B2) | 75.64 ± 0.38 | 59.44 ± 0.34 | 45.50 ± 0.38 | 34.54 ± 0.43 | 28.42 ± 0.01 | 56.67 ± 0.15 | 116.09 ± 0.66 | 21.57 ± 0.07 |
-| GOneF (B3) | 75.84 ± 0.27 | 59.74 ± 0.41 | 45.89 ± 0.28 | 35.05 ± 0.22 | 28.51 ± 0.12 | 56.93 ± 0.04 | 117.94 ± 0.23 | 21.72 ± 0.07 |
-| BiDirF (A00) | 76.35 ± 0.23 | 60.40 ± 0.40 | 46.50 ± 0.43 | 35.44 ± 0.43 | 28.67 ± 0.15 | 57.16 ± 0.32 | 118.84 ± 0.58 | 22.04 ± 0.24 |
-| SBiF (A01) | 76.57 ± 0.31 | 60.54 ± 0.39 | 46.60 ± 0.53 | 35.45 ± 0.53 | 28.64 ± 0.19 | 57.23 ± 0.27 | 118.88 ± 0.79 | 21.95 ± 0.09 |
-| GBiF (A10) | 75.97 ± 0.35 | 60.01 ± 0.49 | 46.18 ± 0.52 | 35.30 ± 0.53 | 28.58 ± 0.14 | 57.06 ± 0.18 | 118.20 ± 0.77 | 21.84 ± 0.23 |
-| GSBiF (A11) | 75.95 ± 0.30 | 59.82 ± 0.20 | 45.92 ± 0.03 | 35.04 ± 0.19 | 28.56 ± 0.10 | 56.96 ± 0.12 | 117.86 ± 0.65 | 21.66 ± 0.14 |
-
-### End-to-end SCST
-
-Source range / Vùng nguồn: `Kết quả GRSF Mean STD!A36:I43`.
-
-| Model | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | METEOR | ROUGE-L | CIDEr | SPICE |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Baseline (B0) | 78.80 ± 0.19 | 64.62 ± 0.13 | 50.61 ± 0.20 | 38.16 ± 0.21 | 29.41 ± 0.08 | 58.08 ± 0.03 | 127.71 ± 0.69 | 21.63 ± 0.14 |
-| Graph-only (B1) | 77.45 ± 0.26 | 61.87 ± 0.33 | 47.89 ± 0.31 | 36.82 ± 0.32 | 27.72 ± 0.06 | 57.09 ± 0.18 | 119.03 ± 0.63 | 20.74 ± 0.07 |
-| GConcat (B2) | 80.08 ± 0.11 | 64.85 ± 0.06 | 50.88 ± 0.14 | 39.46 ± 0.14 | 29.37 ± 0.09 | 59.17 ± 0.05 | 130.06 ± 0.31 | 22.65 ± 0.08 |
-| GOneF (B3) | 80.29 ± 0.20 | 65.15 ± 0.36 | 51.16 ± 0.44 | 39.67 ± 0.45 | 29.70 ± 0.22 | 59.47 ± 0.23 | 130.99 ± 0.23 | 23.01 ± 0.11 |
-| BiDirF (A00) | 80.12 ± 0.08 | 65.11 ± 0.08 | 51.18 ± 0.16 | 39.77 ± 0.26 | 29.66 ± 0.02 | 59.38 ± 0.14 | 132.19 ± 0.37 | 22.92 ± 0.03 |
-| SBiF (A01) | 80.39 ± 0.53 | 65.35 ± 0.51 | 51.40 ± 0.52 | 40.01 ± 0.56 | 29.73 ± 0.11 | 59.57 ± 0.15 | 132.28 ± 0.69 | 22.87 ± 0.13 |
-| GBiF (A10) | 80.43 ± 0.05 | 65.34 ± 0.12 | 51.38 ± 0.13 | 39.91 ± 0.13 | 29.69 ± 0.12 | 59.51 ± 0.11 | 131.83 ± 0.32 | 22.90 ± 0.08 |
-| GSBiF (A11) | 79.98 ± 0.42 | 64.82 ± 0.40 | 50.86 ± 0.35 | 39.44 ± 0.38 | 29.52 ± 0.01 | 59.28 ± 0.07 | 130.97 ± 0.46 | 22.83 ± 0.08 |
-
-### Frozen GNN CE
-
-Source range / Vùng nguồn: `Kết quả GRSF Mean STD!A3:I10`.
-
-| Model | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | METEOR | ROUGE-L | CIDEr | SPICE |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Baseline (B0) | 75.95 ± 0.24 | 59.81 ± 0.23 | 45.74 ± 0.13 | 34.68 ± 0.20 | 28.31 ± 0.20 | 56.78 ± 0.21 | 116.91 ± 0.70 | 21.71 ± 0.10 |
-| Graph-only (B1) | 73.36 ± 0.36 | 57.00 ± 0.36 | 43.16 ± 0.31 | 32.52 ± 0.23 | 26.77 ± 0.02 | 54.90 ± 0.15 | 105.85 ± 0.62 | 19.89 ± 0.04 |
-| GConcat (B2) | 76.20 ± 0.72 | 60.14 ± 0.59 | 46.15 ± 0.45 | 35.15 ± 0.27 | 28.35 ± 0.01 | 56.86 ± 0.30 | 117.60 ± 0.48 | 21.70 ± 0.06 |
-| GOneF (B3) | 76.35 ± 0.20 | 60.31 ± 0.09 | 46.40 ± 0.15 | 35.40 ± 0.32 | 28.70 ± 0.11 | 57.29 ± 0.16 | 118.76 ± 0.84 | 21.84 ± 0.21 |
-| BiDirF (A00) | 76.35 ± 0.23 | 60.40 ± 0.40 | 46.50 ± 0.43 | 35.44 ± 0.43 | 28.67 ± 0.15 | 57.16 ± 0.32 | 118.84 ± 0.58 | 22.04 ± 0.24 |
-| SBiF (A01) | 76.57 ± 0.31 | 60.54 ± 0.39 | 46.60 ± 0.53 | 35.45 ± 0.53 | 28.64 ± 0.19 | 57.23 ± 0.27 | 118.88 ± 0.79 | 21.95 ± 0.09 |
-| GBiF (A10) | 76.34 ± 0.67 | 60.35 ± 0.42 | 46.42 ± 0.18 | 35.42 ± 0.04 | 28.55 ± 0.04 | 57.20 ± 0.14 | 118.44 ± 0.64 | 21.96 ± 0.05 |
-| GSBiF (A11) | 76.86 ± 0.45 | 60.68 ± 0.47 | 46.59 ± 0.39 | 35.48 ± 0.26 | 28.57 ± 0.13 | 57.19 ± 0.22 | 119.01 ± 0.83 | 21.90 ± 0.11 |
-
-### Frozen GNN SCST
-
-Source range / Vùng nguồn: `Kết quả GRSF Mean STD!A14:I21`.
-
-| Model | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | METEOR | ROUGE-L | CIDEr | SPICE |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Baseline (B0) | 78.80 ± 0.19 | 64.62 ± 0.13 | 50.61 ± 0.20 | 38.16 ± 0.21 | 29.41 ± 0.08 | 58.08 ± 0.03 | 127.71 ± 0.69 | 21.63 ± 0.14 |
-| Graph-only (B1) | 77.66 ± 0.50 | 62.25 ± 0.48 | 48.29 ± 0.41 | 37.17 ± 0.38 | 27.54 ± 0.25 | 57.15 ± 0.22 | 118.84 ± 0.76 | 20.64 ± 0.22 |
-| GConcat (B2) | 80.65 ± 0.68 | 65.55 ± 0.54 | 51.53 ± 0.14 | 40.07 ± 0.12 | 29.30 ± 0.08 | 59.36 ± 0.28 | 131.58 ± 0.39 | 22.79 ± 0.09 |
-| GOneF (B3) | 80.79 ± 0.24 | 65.72 ± 0.65 | 51.42 ± 0.40 | 39.64 ± 0.32 | 29.69 ± 0.12 | 59.62 ± 0.12 | 132.81 ± 0.19 | 22.99 ± 0.23 |
-| BiDirF (A00) | 80.12 ± 0.08 | 65.11 ± 0.08 | 51.18 ± 0.16 | 39.77 ± 0.26 | 29.66 ± 0.02 | 59.38 ± 0.14 | 132.19 ± 0.37 | 22.92 ± 0.03 |
-| SBiF (A01) | 80.39 ± 0.53 | 65.35 ± 0.51 | 51.40 ± 0.52 | 40.01 ± 0.56 | 29.73 ± 0.11 | 59.57 ± 0.15 | 132.28 ± 0.69 | 22.87 ± 0.13 |
-| GBiF (A10) | 80.79 ± 1.04 | 65.67 ± 0.84 | 51.61 ± 0.57 | 40.03 ± 0.40 | 29.66 ± 0.06 | 59.64 ± 0.23 | 132.07 ± 1.31 | 23.02 ± 0.30 |
-| GSBiF (A11) | 80.89 ± 0.28 | 65.68 ± 0.30 | 51.78 ± 0.60 | 40.25 ± 0.61 | 29.73 ± 0.37 | 59.73 ± 0.45 | 133.32 ± 1.22 | 23.20 ± 0.16 |
-
-Workbook SHA-256: `c4ab3e8be4958f6117ce208a55b7b4e74628278a02674bf30bd443d7a4d300d6`.
-
-
-## 10. Image inference, export and tests
+## 9. Image inference, export and tests
 
 Use a checkpoint with matching RelTR/CLIP provenance. Image inference extracts visual patches, relations and grounding online.
 
