@@ -1,4 +1,4 @@
-# Place beside train_grsf_scst.py in the GRSF project.
+# RGRSF SCST suite for Joint or Frozen GNN.
 # Examples:
 # .\Run_GRSF_SCST_EndToEnd_3Seeds.ps1 -Pilot
 # .\Run_GRSF_SCST_EndToEnd_3Seeds.ps1
@@ -22,6 +22,8 @@ param(
     [ValidateRange(1,1024)][int]$Accumulation = 2,
     [ValidateRange(0,128)][int]$Workers = 2,
     [ValidateRange(0.0,1000.0)][double]$CeAnchor = 1.0,
+    [string]$TrainGraph = '',
+    [string]$ValGraph = '',
     [string]$Python = 'python'
 )
 $ErrorActionPreference = 'Stop'
@@ -85,14 +87,14 @@ try {
             }
             $trainArgs = @(
                 $trainer, '--ce-checkpoint', $ce,
-                '--train-graph', 'features/graph_v2/6b897b8f6f62ea45/train',
-                '--val-graph', 'features/graph_v2/0aba8d7144d033a8/val',
                 '--run-dir', $run,
                 '--epochs', "$Epochs", '--patience', "$Patience",
                 '--lr', $LearningRate.ToString('R', [Globalization.CultureInfo]::InvariantCulture),
                 '--batch-size', "$BatchSize", '--accumulation', "$Accumulation",
                 '--workers', "$Workers", '--device', 'cuda'
             )
+            if ($TrainGraph) { $trainArgs += @('--train-graph',$TrainGraph) }
+            if ($ValGraph) { $trainArgs += @('--val-graph',$ValGraph) }
             if ($anchorSupported) {
                 $trainArgs += @('--ce-anchor', $CeAnchor.ToString('R', [Globalization.CultureInfo]::InvariantCulture))
             }

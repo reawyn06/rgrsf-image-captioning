@@ -4,6 +4,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 /docs/
+/docs GRSF/
 /archive/
 /data/
 /datasets/

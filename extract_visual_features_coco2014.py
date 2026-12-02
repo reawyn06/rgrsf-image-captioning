@@ -1,20 +1,19 @@
-﻿"""Extract COCO patch features with validated cache and extraction provenance."""
+"""Extract frozen CLIP ViT-B/16 patch features for RGRSF."""
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import tempfile
 
 import torch
 import transformers
 from PIL import Image
-from transformers import CLIPImageProcessor, CLIPVisionModel, ViTImageProcessor, ViTModel
+from huggingface_hub import hf_hub_download
+from transformers import CLIPImageProcessor, CLIPVisionModel
 
 ROOT = Path(__file__).resolve().parent
-BACKBONES = {
-    "clip": ("openai/clip-vit-base-patch16", "visual_clip", CLIPImageProcessor, CLIPVisionModel),
-    "vit": ("google/vit-base-patch16-224", "visual", ViTImageProcessor, ViTModel),
-}
+MODEL_NAME = "openai/clip-vit-base-patch16"
 
 
 def sha(path):
@@ -117,7 +116,7 @@ def extract_split(root, folder, split, processor, model, device, batch_size):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backbone", choices=("clip", "vit", "all"), default="clip")
+    parser.add_argument("--backbone", choices=("clip",), default="clip", help="CLIP ViT-B/16 is the RGRSF visual encoder")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--output-root", type=Path)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -136,35 +135,40 @@ def main():
                 raise FileNotFoundError(path)
     output = args.output_root.resolve() if args.output_root else root / "features"
     complete = True
-    for backbone in (BACKBONES if args.backbone == "all" else [args.backbone]):
-        name, directory, processor_type, model_type = BACKBONES[backbone]
-        processor = processor_type.from_pretrained(name, revision=args.revision)
-        model = model_type.from_pretrained(name, revision=args.revision).to(args.device).eval()
-        revision = getattr(model.config, "_commit_hash", None)
-        if not revision:
-            raise ValueError("Model revision could not be resolved")
-        # Normalize tuples and other JSON-compatible processor values before comparing.
-        processor_config = json.loads(processor.to_json_string())
-        provenance = dict(schema="grsf_visual_cache_1", backbone=backbone, model=name,
-                          requested_revision=args.revision, resolved_revision=revision,
-                          processor=processor_config, model_config=json.loads(model.config.to_json_string()),
-                          torch_version=str(torch.__version__), transformers_version=transformers.__version__,
-                          pillow_version=Image.__version__, device=args.device, batch_size=args.batch_size,
-                          extraction="RGB/last_hidden_state/exclude_CLS/float32", shape=[196, 768])
-        folder = output / directory
-        prepare_manifest(folder, provenance)
-        for split in splits:
-            annotation = root / f"datasets/coco/annotations/captions_{split}.json"
-            source = folder / f"source_{split}.json"
-            expected = dict(annotation_sha256=sha(annotation))
-            if source.exists() and json.loads(source.read_text()) != expected:
-                raise ValueError(f"Annotation differs: {source}")
-            write_json(source, expected)
-            success = extract_split(root, folder, split, processor, model, args.device, args.batch_size)
-            complete = success and complete
-        del model, processor
-        if args.device.startswith("cuda"):
-            torch.cuda.empty_cache()
+    config_path = Path(hf_hub_download(repo_id=MODEL_NAME, filename="config.json", revision=args.revision))
+    revision = config_path.parent.name
+    if config_path.parent.parent.name != "snapshots" or re.fullmatch(r"[0-9a-f]{40}", revision) is None:
+        raise ValueError("Cannot resolve an immutable CLIP snapshot revision")
+    processor = CLIPImageProcessor.from_pretrained(MODEL_NAME, revision=revision)
+    model = CLIPVisionModel.from_pretrained(MODEL_NAME, revision=revision).to(args.device).eval().requires_grad_(False)
+    if (processor.size.get("shortest_edge") != 224
+            or processor.crop_size != {"height": 224, "width": 224}
+            or not processor.do_resize or not processor.do_center_crop):
+        raise ValueError("RGRSF requires shortest-edge 224 and center crop 224")
+    if (model.config.hidden_size, model.config.patch_size, model.config.image_size) != (768, 16, 224):
+        raise ValueError("RGRSF requires CLIP ViT-B/16 with 196 patch vectors of 768 dimensions")
+    # Normalize tuples and other JSON-compatible processor values before comparing.
+    processor_config = json.loads(processor.to_json_string())
+    provenance = dict(schema="grsf_visual_cache_1", backbone="clip", model=MODEL_NAME,
+                      requested_revision=args.revision, resolved_revision=revision,
+                      processor=processor_config, model_config=json.loads(model.config.to_json_string()),
+                      torch_version=str(torch.__version__), transformers_version=transformers.__version__,
+                      pillow_version=Image.__version__, device=args.device, batch_size=args.batch_size,
+                      extraction="RGB/last_hidden_state/exclude_CLS/float32", shape=[196, 768])
+    folder = output / "visual_clip"
+    prepare_manifest(folder, provenance)
+    for split in splits:
+        annotation = root / f"datasets/coco/annotations/captions_{split}.json"
+        source = folder / f"source_{split}.json"
+        expected = dict(annotation_sha256=sha(annotation))
+        if source.exists() and json.loads(source.read_text()) != expected:
+            raise ValueError(f"Annotation differs: {source}")
+        write_json(source, expected)
+        success = extract_split(root, folder, split, processor, model, args.device, args.batch_size)
+        complete = success and complete
+    del model, processor
+    if args.device.startswith("cuda"):
+        torch.cuda.empty_cache()
     if not complete:
         raise RuntimeError("Extraction INCOMPLETE. Inspect report_<split>.json for errors.")
     print("VISUAL FEATURE EXTRACTION COMPLETED")

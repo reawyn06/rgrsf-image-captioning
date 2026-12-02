@@ -36,7 +36,7 @@ class RelTRExtractor:
         self.model.to(device).eval().requires_grad_(False);self.device=device
         self.transform=T.Compose([T.Resize(800),T.ToTensor(),T.Normalize([.485,.456,.406],[.229,.224,.225])])
     @torch.inference_mode()
-    def __call__(self,image,threshold=.25,top_k=30):
+    def __call__(self,image,threshold=.3,top_k=30):
         return prediction_records(self.model(self.transform(image.convert('RGB')).unsqueeze(0).to(self.device)),threshold,top_k)
 
 def graph_payload(predictions,width,height,merge_iou,image_id=0):

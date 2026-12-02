@@ -10,7 +10,7 @@ def main():
     p.add_argument('--root',type=Path,default=Path(__file__).resolve().parent)
     p.add_argument('--checkpoint',type=Path,default=None)
     p.add_argument('--splits',nargs='+',choices=['train','val','test'],default=['train','val','test'])
-    p.add_argument('--threshold',type=float,default=.25)
+    p.add_argument('--threshold',type=float,default=.3)
     p.add_argument('--top-k',type=int,default=30)
     p.add_argument('--limit',type=int,default=0,help='Per split; pilot output uses separate directory')
     p.add_argument('--device',default='cuda')

@@ -21,6 +21,8 @@ param(
     [ValidateRange(1,1024)][int]$Accumulation = 2,
     [ValidateRange(0,128)][int]$Workers = 2,
     [ValidateRange(0.0,1000.0)][double]$CeAnchor = 1.0,
+    [string]$TrainGraph = '',
+    [string]$ValGraph = '',
     [string]$Python = 'python'
 )
 $ErrorActionPreference = 'Stop'

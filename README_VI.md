@@ -17,7 +17,28 @@ RGRSF sinh chú thích tiếng Anh bằng patch CLIP, ngữ nghĩa quan hệ t�
 | GBiF | A10 | Có | Hai chiều | Không |
 | GSBiF | A11 | Có | Hai chiều | Có |
 
-Tên hiển thị trong báo cáo theo bảng trên. Python/PowerShell tiếp tục nhận ID để tương thích checkpoint. Ví dụ `--variant A11` chọn GSBiF, cấu hình RGRSF đầy đủ. ID lịch sử B4 tương đương kiến trúc GBiF/A10 và được gộp vào A10 trong so sánh tám mô hình. GOneF dùng truy vấn visual đọc semantic theo một chiều. Graph-only vẫn chứa đặc trưng vùng ảnh trong token graph. Spatial guidance là attention bias theo grounding vùng ảnh–patch. Khi tắt bias, graph vẫn giữ thông tin vùng và hình học.
+Tên hiển thị trong báo cáo theo bảng trên. Python/PowerShell tiếp tục nhận ID để tương thích checkpoint. Ví dụ `--variant A11` chọn GSBiF, kiến trúc có định hướng đầy đủ. ID lịch sử B4 tương đương kiến trúc GBiF/A10 và được gộp vào A10 trong so sánh tám mô hình. GOneF dùng truy vấn visual đọc semantic theo một chiều. Graph-only vẫn chứa đặc trưng vùng ảnh trong token graph. Spatial guidance là attention bias theo grounding vùng ảnh–patch. Khi tắt bias, graph vẫn giữ thông tin vùng và hình học.
+
+## Phạm vi thí nghiệm theo báo cáo
+
+Triển khai đối chiếu Mục 3 và 4.2 của RGRSF_TAIMMA_v2_Vi-En.pdf. Cấu hình RGRSF đề xuất là **A11-F**. J là huấn luyện đồng thời, F là pretrain predicate rồi đóng băng. Có 13 cấu hình gồm ba đối chứng chung A00/A01/B0 và A10-J/F, A11-J/F, B1-J/F, B2-J/F, B3-J/F. CLI nhận ID gốc, trainer quyết định nhánh J hoặc F. B4 tương đương kiến trúc A10 và được bỏ khỏi sweep mặc định.
+
+| Thành phần | Thiết lập báo cáo |
+|---|---|
+| Encoder ảnh và nhãn | CLIP ViT-B/16 đóng băng, 196 x 768 patch, embedding nhãn 512 chiều |
+| Đồ thị cảnh | RelTR ResNet-50, checkpoint0149.pth, confidence 0,3, top-k 30, merge IoU 0,5 |
+| Encoder quan hệ | GNN có hướng hai tầng, dropout 0,1, sáu phép chiếu 128 chiều cho token bộ ba |
+| Fusion và decoder | Hidden 768, tám head, grounding bias mềm hai chiều, ba tầng decoder, FFN 3072, chia sẻ trọng số embedding/output |
+| CE | AdamW LR 1e-4, weight decay 0,01, tối đa 40 epoch, patience 10, min_delta 0, batch 8, accumulation 2, workers 2, không scheduler |
+| Frozen GNN | Pretrain predicate năm epoch; chọn CE predicate validation thấp nhất; bốn khối giữ frozen/eval khi CE và SCST |
+| SCST | AdamW LR 1e-5, weight decay 0,01, tối đa năm epoch, patience 2, CE anchor 1,0, batch 8, accumulation 2 |
+| Chọn checkpoint | CIDEr validation cao nhất, SCST có ứng viên checkpoint CE ở epoch 0 |
+| Giải mã test | Beam 2, length penalty 0,8, 31 token sinh gồm EOS |
+| Báo cáo | Seed 49/206/1404, mean và độ lệch chuẩn mẫu ddof=1 |
+
+Manifest RelTR lịch sử trên máy dùng confidence 0,25, trong khi báo cáo ghi 0,3. Default và lệnh trích xuất mới dùng 0,3. Manifest, trọng số, kết quả cũ giữ provenance gốc. Nếu raw cache hiện chứa record 0,25, tạo lại 0,3 trong project/data root riêng. Chưa xác minh tái tạo đúng số liệu báo cáo cho đến khi đối soát khác biệt này. Kết quả cũ tiếp tục được nhận diện theo cấu hình thực tế đã lưu.
+
+Các phép tính graph, triplet, fusion, decoder và SCST cốt lõi được giữ trong model. Trường cấu hình tùy chọn lịch sử còn được đọc để tương thích checkpoint. Entrypoint region-validation riêng, planner thí nghiệm và script dự đoán cũ đã được loại vì đã có workflow tổng và evaluator thay thế.
 
 ## Cấu trúc mã nguồn
 
@@ -38,7 +59,7 @@ Gói source loại dữ liệu, cache, checkpoint, kết quả lớn, archive v�
 Chạy từ gốc repo. Nếu đã có source thì bắt đầu từ tạo venv. URL repo hiện còn dùng cách viết RGVRF trước đây.
 
 ```powershell
-git clone https://github.com/reawyn06/rgvrf-image-captioning.git RGRSF
+git clone --recurse-submodules https://github.com/reawyn06/rgvrf-image-captioning.git RGRSF
 Set-Location .\RGRSF
 py -3.14 -m venv .venv
 $py = (Resolve-Path .\.venv\Scripts\python.exe).Path
@@ -82,6 +103,10 @@ if (-not (Test-Path .\RelTR)) {
     git clone https://github.com/yrcong/RelTR.git RelTR
     if ($LASTEXITCODE -ne 0) { throw 'RelTR clone failed' }
 }
+if (Test-Path .\.gitmodules) {
+    git submodule update --init RelTR
+    if ($LASTEXITCODE -ne 0) { throw 'RelTR submodule initialization failed' }
+}
 if (-not (Test-Path .\RelTR\models\reltr.py)) { throw 'Incomplete RelTR source directory' }
 Get-FileHash .\RelTR\models\reltr.py -Algorithm SHA256
 Get-FileHash .\RelTR\ckpt\checkpoint0149.pth -Algorithm SHA256
@@ -99,7 +124,7 @@ $clipRevision = 'REPLACE_WITH_THE_RESOLVED_CLIP_COMMIT'
 if ($LASTEXITCODE -ne 0) { throw 'Visual extraction incomplete' }
 ```
 
-Đầu ra là features/visual_clip/<physical_split>/<image_id>.pt. Có thể dùng --backbone vit để tạo features/visual/, nhưng RGRSF sử dụng CLIP. --splits val2014 chọn thư mục ảnh vật lý chứa các ảnh thuộc nhiều split Karpathy.
+Đầu ra là features/visual_clip/<physical_split>/<image_id>.pt. Pipeline thị giác sử dụng CLIP ViT-B/16 đóng băng. --splits val2014 chọn thư mục ảnh vật lý chứa các ảnh thuộc nhiều split Karpathy.
 
 Manifest ghi revision đã resolve, cấu hình model/processor, phiên bản thư viện, device, batch size. Mỗi split ghi hash annotation. Cache chỉ bỏ qua sau khi tải được tensor đúng shape/kiểu và không có NaN/Inf. Lỗi ghi report_<split>.json và lượt chưa đầy đủ trả mã khác 0. Cache lịch sử thiếu manifest cần tạo lại với --output-root riêng. Trainer đọc features/visual_clip, nên dùng project root độc lập cho một lần tái lập hoàn chỉnh bằng cache mới.
 
@@ -120,10 +145,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Caption vocabulary failed' }
 
 ### 5.1. RelTR dự đoán quan hệ và bbox
 
-Dự đoán subject–predicate–object kèm bbox subject/object. Cấu hình threshold 0,25, top-k 30, xếp hạng theo tích xác suất subject, object, predicate.
+Dự đoán subject–predicate–object kèm bbox subject/object. Cấu hình threshold 0,3, top-k 30, xếp hạng theo tích xác suất subject, object, predicate.
 
 ```powershell
-& $py extract_reltr.py --root . --checkpoint RelTR/ckpt/checkpoint0149.pth --threshold 0.25 --top-k 30 --splits train val test --device cuda
+& $py extract_reltr.py --root . --checkpoint RelTR/ckpt/checkpoint0149.pth --threshold 0.3 --top-k 30 --splits train val test --device cuda
 if ($LASTEXITCODE -ne 0) { throw 'RelTR extraction failed' }
 ```
 
@@ -163,7 +188,7 @@ $common = @('--root','.',
     '--lr','0.0001','--scheduler','none','--schedule-epochs','40','--device','cuda')
 ```
 
-Suite dùng một caption/ảnh/epoch, batch 8, accumulation 2, workers 2, AdamW LR 1e-4 cố định, CE tối đa 40 epoch và patience 10. Mặc định hidden 768, 8 head, 2 tầng GNN, 3 tầng decoder, dropout 0,1. Lệnh ở đây chỉ định cấu hình suite, khác một số default entrypoint.
+Suite dùng một caption/ảnh/epoch, batch 8, accumulation 2, workers 2, AdamW LR 1e-4 cố định, CE tối đa 40 epoch và patience 10. Mặc định hidden 768, 8 head, 2 tầng GNN, 3 tầng decoder, dropout 0,1. Default của trainer CE đã khớp cấu hình này trong báo cáo.
 
 ### 6.2. CE end-to-end
 
@@ -212,20 +237,20 @@ if ($LASTEXITCODE -ne 0) { throw 'Frozen SCST failed' }
 
 ### 6.6. Launcher tổng
 
-Launcher trỏ đến suite/fingerprint graph lịch sử. Dùng Python tường minh phía trên hoặc cấu hình lại đường dẫn graph launcher cho các manifest vừa tạo.
+Truyền -TrainGraph, -ValGraph, -TestGraph để chọn graph vừa tạo. Nếu bỏ qua, Python yêu cầu duy nhất một cache đầy đủ cho mỗi split. Đường dẫn suite được khai báo trong launcher.
 
 ```powershell
-.\launchers\GRSF_Train_Evaluate_3Seeds.ps1 -Stage Train -Variants A11 -Seeds 49,206,1404 -Resume -Python $py
-.\launchers\Run_GRSF_Frozen_5Epoch_3Seeds.ps1 -Stage Train -Variants A11 -Seeds 49,206,1404 -Resume -Python $py
-.\launchers\Run_GRSF_SCST_EndToEnd_3Seeds.ps1 -Variants A11 -Seeds 49,206,1404 -Python $py
-.\launchers\Run_GRSF_SCST_Frozen_3Seeds.ps1 -Variants A11 -Seeds 49,206,1404 -Python $py
+.\launchers\GRSF_Train_Evaluate_3Seeds.ps1 -Stage Train -Variants A11 -Seeds 49,206,1404 -Resume -TrainGraph $train -ValGraph $val -Python $py
+.\launchers\Run_GRSF_Frozen_5Epoch_3Seeds.ps1 -Stage Train -Variants A11 -Seeds 49,206,1404 -Resume -TrainGraph $train -ValGraph $val -Python $py
+.\launchers\Run_GRSF_SCST_EndToEnd_3Seeds.ps1 -Variants A11 -Seeds 49,206,1404 -TrainGraph $train -ValGraph $val -Python $py
+.\launchers\Run_GRSF_SCST_Frozen_3Seeds.ps1 -Variants A11 -Seeds 49,206,1404 -TrainGraph $train -ValGraph $val -Python $py
 ```
 
 CE/Frozen có -Stage Train/Evaluate/Both, split và metric. CE hỗ trợ cider/core/full, Frozen hỗ trợ core/full. Launcher riêng Run_GRSF_SCST_Frozen_3Seeds.ps1 dùng mặc định suite Frozen CE, variant A10/A11/B1/B2/B3 và seed 49/206/1404. Launcher dùng chung triển khai SCST, tự resume last.pt và bỏ qua run hoàn tất. SCST có -Frozen, -CeRoot, -CheckpointName, -OutputRoot. Run SCST hoàn tất được bỏ qua trước khi yêu cầu CE checkpoint.
 
 ## 7. Resume
 
-Thêm --resume vào đúng lệnh CE/Frozen/SCST khi còn last.pt tương thích. Giữ đường dẫn run, cấu hình gốc. Kiểm tra source/provenance trước khi khôi phục optimizer, early stopping, epoch, RNG và scheduler nếu có. Mapping đổi tên chỉ chấp nhận các cặp hash đã ghi nhận.
+Thêm --resume vào đúng lệnh CE/Frozen/SCST khi còn last.pt tương thích. Giữ đường dẫn run, cấu hình gốc. Kiểm tra source/provenance trước khi khôi phục optimizer, early stopping, epoch, RNG và scheduler nếu có. Nếu thiếu mapping đổi tên lịch sử, resume khác source bị từ chối. Cấu hình khớp hoàn toàn vẫn được hỗ trợ.
 
 Pretrain predicate chưa hỗ trợ resume. Run lịch sử đã xóa last.pt vẫn dùng best checkpoint phù hợp cho đánh giá/inference. Thí nghiệm mới dùng thư mục mới. Đầu ra Evaluate có sẵn phải khớp protocol hoặc chọn đường dẫn khác. Launcher Evaluate có -EvalTag cho bộ kết quả riêng.
 
@@ -262,6 +287,8 @@ Inference tự trích xuất patch/quan hệ/grounding, cần checkpoint có pro
 ```
 
 Đã kiểm tra source bằng unit test, tích hợp dữ liệu giả, checkpoint mẫu và subset nhỏ. Chưa xác minh tái tạo toàn bộ số liệu trên môi trường cài mới. Cache visual lịch sử thiếu manifest revision, last.pt đã xóa. Một kết quả Frozen GSBiF/A11 seed 49 ghi hash khác checkpoint hiện lưu. Khi so sánh cần protocol gốc và checkpoint tương ứng.
+
+Kiểm tra ngày 02/12/2026 đạt bộ test tổng 53 ca, bảy ca extractor sau sửa revision, --help của 21 CLI, truyền đường dẫn graph qua launcher và CLIP thật trên một ảnh giả. Ba checkpoint A11 seed 49 nạp strict và forward eval hữu hạn. Môi trường kiểm tra dùng Python 3.14.6, PyTorch 2.11.0+cu128 và Transformers 5.25.0 trong thư mục dependency tạm; requirements giữ bản ghi Transformers 5.15.1. Chưa chạy lại full training hoặc full test.
 
 ## Giấy phép
 

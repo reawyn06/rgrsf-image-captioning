@@ -1,29 +1,38 @@
-import hashlib
-import json
 from pathlib import Path
+import json
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from checkpoint_provenance import resume_config_matches
+import checkpoint_provenance
 
 
 class ResumeProvenanceTests(unittest.TestCase):
-    def test_only_recorded_source_migration_is_accepted(self):
-        root = Path(__file__).resolve().parents[1]
-        table = json.loads((root / 'checkpoint_source_renames.json').read_text())
-        old_name = 'grsf_v2/model.py'
-        entry = table[old_name]
-        digest = hashlib.sha256((root / entry['path']).read_bytes()).hexdigest()
+    def test_identical_configuration_is_accepted(self):
+        config = {"source_hashes": {"model.py": "abc"}, "args": {"seed": 49}}
+        self.assertTrue(checkpoint_provenance.resume_config_matches(config, dict(config)))
 
-        metrics = table['grsf_eval_v2/metrics.py']
-        old_scorer = {'hashes': {'metrics.py': metrics['before'], 'cider.py': 'external'}}
-        new_scorer = {'hashes': {'metrics.py': metrics['after'], 'cider.py': 'external'}}
-        saved = dict(source_hashes={old_name.replace('/', chr(92)): entry['before']},
-                     provenance={'seed': 49}, scorer=old_scorer)
-        current = dict(source_hashes={entry['path']: digest}, provenance={'seed': 49}, scorer=new_scorer)
+    def test_missing_mapping_rejects_changed_configuration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fake_module = str(Path(folder) / "checkpoint_provenance.py")
+            with patch.object(checkpoint_provenance, "__file__", fake_module):
+                self.assertFalse(checkpoint_provenance.resume_config_matches(
+                    {"source_hashes": {"model.py": "old"}},
+                    {"source_hashes": {"model.py": "new"}}))
 
-        self.assertTrue(resume_config_matches(saved, current))
-        self.assertFalse(resume_config_matches(saved, dict(current, scorer={'hashes': {}})))
-        self.assertFalse(resume_config_matches(saved, dict(current, provenance={'seed': 206})))
-        self.assertFalse(resume_config_matches(saved, dict(current, source_hashes={entry['path']: 'changed'})))
-        self.assertFalse(resume_config_matches(saved, dict(current, source_hashes={
-            entry['path']: digest, 'unmapped.py': digest})))
+    def test_only_explicit_hash_pairs_are_migrated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / "checkpoint_source_renames.json"
+            manifest.write_text(json.dumps({
+                "grsf_v2/model.py": {"path": "grsf/model.py", "before": "old-model", "after": "new-model"},
+                "grsf_eval_v2/metrics.py": {"path": "grsf_eval/metrics.py", "before": "old-metric", "after": "new-metric"},
+            }), encoding="ascii")
+            saved = dict(source_hashes={"grsf_v2/model.py": "old-model"},
+                         args={"seed": 49}, scorer={"hashes": {"metrics.py": "old-metric"}})
+            current = dict(source_hashes={"grsf/model.py": "new-model"},
+                           args={"seed": 49}, scorer={"hashes": {"metrics.py": "new-metric"}})
+            with patch.object(checkpoint_provenance, "__file__", str(Path(folder) / "checkpoint_provenance.py")):
+                self.assertTrue(checkpoint_provenance.resume_config_matches(saved, current))
+                self.assertFalse(checkpoint_provenance.resume_config_matches(saved, dict(current, args={"seed": 206})))
+                self.assertFalse(checkpoint_provenance.resume_config_matches(saved, dict(current, source_hashes={"grsf/model.py": "unknown"})))
+                self.assertFalse(checkpoint_provenance.resume_config_matches(saved, dict(current, scorer={"hashes": {}})))

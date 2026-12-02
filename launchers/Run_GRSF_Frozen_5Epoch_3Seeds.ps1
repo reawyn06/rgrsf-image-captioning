@@ -5,6 +5,9 @@ param(
     [ValidateSet('core','full')][string]$Metrics = 'full',
     [ValidateSet('A10','A11','B1','B2','B3')][string[]]$Variants = @('A10','A11','B1','B2','B3'),
     [ValidateSet(49,206,1404)][int[]]$Seeds = @(49,206,1404),
+    [string]$TrainGraph = '',
+    [string]$ValGraph = '',
+    [string]$TestGraph = '',
     [string]$EvalTag = '',
     [string]$Python = 'python',
     [switch]$Resume
@@ -15,6 +18,9 @@ if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) {
     throw "Missing runner: $runner"
 }
 $selection = @('--seeds') + $Seeds + @('--variants') + $Variants
+if ($TrainGraph) { $selection += @('--train-graph',$TrainGraph) }
+if ($ValGraph) { $selection += @('--val-graph',$ValGraph) }
+if ($TestGraph) { $selection += @('--test-graph',$TestGraph) }
 if ($Stage -in @('Train','Both')) {
     $trainArgs = @('--stage','train')
     if ($Resume) { $trainArgs += '--resume' }

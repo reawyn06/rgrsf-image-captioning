@@ -28,9 +28,30 @@ The experiment pipeline follows this order.
 | GBiF | A10 | Yes | Bidirectional | No |
 | GSBiF | A11 | Yes | Bidirectional | Yes |
 
-These are the reporting names used in this README and its result tables. Python and PowerShell commands continue to accept the existing IDs. For example, `--variant A11` selects GSBiF, the full RGRSF configuration. The historical ID B4 has the same architecture as GBiF/A10 and is omitted from the eight-model comparison.
+These are the reporting names used in this README and its result tables. Python and PowerShell commands continue to accept the existing IDs. For example, `--variant A11` selects GSBiF, the guided architecture. The historical ID B4 has the same architecture as GBiF/A10 and is omitted from the eight-model comparison.
 
 GOneF uses visual queries to read semantic tokens in one direction. Graph-only still uses region visual features inside its graph tokens. Spatial guidance denotes the region-to-patch attention bias. Region geometry and pooled visual features remain part of graph representations when that bias is disabled.
+
+## Report-aligned experiment scope
+
+The implementation follows Sections 3 and 4.2 of RGRSF_TAIMMA_v2_Vi-En.pdf. The proposed RGRSF setting is **A11-F**. J denotes joint training and F denotes predicate pretraining followed by freezing. The 13 reported configurations are the shared controls A00, A01 and B0, plus A10-J/F, A11-J/F, B1-J/F, B2-J/F and B3-J/F. The CLI takes the base variant ID and the trainer selects J or F. B4 is an architectural alias for A10 and is excluded from the default sweep.
+
+| Component | Report setting |
+|---|---|
+| Image and label encoders | Frozen CLIP ViT-B/16, 196 x 768 patch features, 512-dimensional label embeddings |
+| Scene graphs | RelTR ResNet-50, checkpoint0149.pth, confidence 0.3, top-k 30, merge IoU 0.5 |
+| Relational encoder | Directed GNN, two layers, dropout 0.1, six 128-dimensional projections per triplet |
+| Fusion and decoder | Hidden dimension 768, eight heads, bidirectional soft grounding bias, three decoder layers, FFN 3072, tied word/output weights |
+| CE | AdamW, LR 1e-4, weight decay 0.01, 40 epochs maximum, patience 10, min_delta 0, batch 8, accumulation 2, workers 2, no scheduler |
+| Frozen GNN | Five predicate-pretraining epochs; minimum validation predicate CE; four blocks remain frozen/eval during CE and SCST |
+| SCST | AdamW, LR 1e-5, weight decay 0.01, five epochs maximum, patience 2, CE anchor 1.0, batch 8, accumulation 2 |
+| Checkpoint selection | Highest validation CIDEr; SCST includes the CE checkpoint as the epoch-0 candidate |
+| Test decoding | Beam 2, length penalty 0.8, 31 generated tokens including EOS |
+| Reporting | Seeds 49/206/1404, mean and sample SD (ddof=1) |
+
+Historical local RelTR manifests used confidence 0.25, while the report specifies 0.3. New extraction defaults and commands use 0.3. Existing manifests, weights and results are preserved and retain their original provenance. A 0.3 rebuild needs a separate project/data root when the existing raw cache contains 0.25 records. Reproducing the report's exact scores remains unverified until this discrepancy is reconciled. No old result is relabelled as a 0.3 result.
+
+The report's core graph, triplet, fusion, decoder and SCST computations remain in the model implementation. Optional legacy model-config fields remain loadable for checkpoint compatibility, while the standalone region-validation extractor and superseded experiment-planning/prediction scripts have been removed.
 
 ## Repository contents
 
@@ -51,7 +72,7 @@ Datasets, checkpoints, feature caches, experiment outputs, local archives and `d
 Run the commands from the repository root. If the repository is already available locally, start at virtual-environment creation. The repository URL currently uses its earlier RGVRF spelling.
 
 ```powershell
-git clone https://github.com/reawyn06/rgvrf-image-captioning.git RGRSF
+git clone --recurse-submodules https://github.com/reawyn06/rgvrf-image-captioning.git RGRSF
 Set-Location .\RGRSF
 py -3.14 -m venv .venv
 $py = (Resolve-Path .\.venv\Scripts\python.exe).Path
@@ -99,6 +120,10 @@ if (-not (Test-Path .\RelTR)) {
     git clone https://github.com/yrcong/RelTR.git RelTR
     if ($LASTEXITCODE -ne 0) { throw 'RelTR clone failed' }
 }
+if (Test-Path .\.gitmodules) {
+    git submodule update --init RelTR
+    if ($LASTEXITCODE -ne 0) { throw 'RelTR submodule initialization failed' }
+}
 if (-not (Test-Path .\RelTR\models\reltr.py)) { throw 'Incomplete RelTR source directory' }
 Get-FileHash .\RelTR\models\reltr.py -Algorithm SHA256
 Get-FileHash .\RelTR\ckpt\checkpoint0149.pth -Algorithm SHA256
@@ -118,7 +143,7 @@ $clipRevision = 'REPLACE_WITH_THE_RESOLVED_CLIP_COMMIT'
 if ($LASTEXITCODE -ne 0) { throw 'Visual extraction incomplete' }
 ```
 
-The default output is `features/visual_clip/<physical_split>/<image_id>.pt`. The optional ViT branch uses `--backbone vit` and writes to `features/visual/`. RGRSF uses the CLIP branch. `--splits val2014` processes only the physical validation-image folder, which contains images from multiple logical Karpathy splits.
+The default output is `features/visual_clip/<physical_split>/<image_id>.pt`. The visual pipeline uses frozen CLIP ViT-B/16. `--splits val2014` processes only the physical validation-image folder, which contains images from multiple logical Karpathy splits.
 
 The extractor records `manifest.json` with the resolved revision, processor/model configuration, library versions, device and batch size. Per-split source records contain annotation hashes. Cached tensors are skipped after successful load, shape/type checks and NaN/Inf checks. Image, cache and extraction errors appear in `report_<split>.json`. Incomplete runs return a nonzero exit status.
 
@@ -141,10 +166,10 @@ Outputs are `features/reltr_label_clip_vocab_v2.pt` and `data/caption_vocab_v2.j
 
 ### 5.1. Extract relations and boxes
 
-RelTR predicts subject–predicate–object triples and subject/object bounding boxes. The extraction policy below uses threshold 0.25 and top-k 30. Selection is based on the product of subject, object and predicate probabilities.
+RelTR predicts subject–predicate–object triples and subject/object bounding boxes. The extraction policy below uses threshold 0.3 and top-k 30. Selection is based on the product of subject, object and predicate probabilities.
 
 ```powershell
-& $py extract_reltr.py --root . --checkpoint RelTR/ckpt/checkpoint0149.pth --threshold 0.25 --top-k 30 --splits train val test --device cuda
+& $py extract_reltr.py --root . --checkpoint RelTR/ckpt/checkpoint0149.pth --threshold 0.3 --top-k 30 --splits train val test --device cuda
 if ($LASTEXITCODE -ne 0) { throw 'RelTR extraction failed' }
 ```
 
@@ -184,7 +209,7 @@ $common = @('--root','.',
     '--lr','0.0001','--scheduler','none','--schedule-epochs','40','--device','cuda')
 ```
 
-The suite settings use one caption per image per epoch, batch size 8, accumulation 2, two workers, AdamW with LR 1e-4, a fixed LR schedule, a maximum of 40 CE epochs and patience 10. The default model has hidden dimension 768, eight attention heads, two GNN layers, three decoder layers and dropout 0.1. The explicit commands preserve the suite's settings, which differ from some entrypoint defaults.
+The suite settings use one caption per image per epoch, batch size 8, accumulation 2, two workers, AdamW with LR 1e-4, a fixed LR schedule, a maximum of 40 CE epochs and patience 10. The default model has hidden dimension 768, eight attention heads, two GNN layers, three decoder layers and dropout 0.1. The CE entrypoint defaults now match these report settings.
 
 ### 6.2. End-to-end CE
 
@@ -233,20 +258,20 @@ if ($LASTEXITCODE -ne 0) { throw 'Frozen SCST failed' }
 
 ### 6.6. Suite launchers
 
-The launchers select variants/seeds and handle existing runs. They target the recorded suite directories and graph fingerprints. For rebuilt features, use the explicit Python commands above or configure the launcher graph paths to the matching manifests.
+The launchers select variants/seeds and handle existing runs. Pass -TrainGraph, -ValGraph and -TestGraph to select the caches built for this experiment. When omitted, Python requires an unambiguous complete graph cache for each split. Suite directories remain explicit in the launcher settings.
 
 ```powershell
-.\launchers\GRSF_Train_Evaluate_3Seeds.ps1 -Stage Train -Variants A11 -Seeds 49,206,1404 -Resume -Python $py
-.\launchers\Run_GRSF_Frozen_5Epoch_3Seeds.ps1 -Stage Train -Variants A11 -Seeds 49,206,1404 -Resume -Python $py
-.\launchers\Run_GRSF_SCST_EndToEnd_3Seeds.ps1 -Variants A11 -Seeds 49,206,1404 -Python $py
-.\launchers\Run_GRSF_SCST_Frozen_3Seeds.ps1 -Variants A11 -Seeds 49,206,1404 -Python $py
+.\launchers\GRSF_Train_Evaluate_3Seeds.ps1 -Stage Train -Variants A11 -Seeds 49,206,1404 -Resume -TrainGraph $train -ValGraph $val -Python $py
+.\launchers\Run_GRSF_Frozen_5Epoch_3Seeds.ps1 -Stage Train -Variants A11 -Seeds 49,206,1404 -Resume -TrainGraph $train -ValGraph $val -Python $py
+.\launchers\Run_GRSF_SCST_EndToEnd_3Seeds.ps1 -Variants A11 -Seeds 49,206,1404 -TrainGraph $train -ValGraph $val -Python $py
+.\launchers\Run_GRSF_SCST_Frozen_3Seeds.ps1 -Variants A11 -Seeds 49,206,1404 -TrainGraph $train -ValGraph $val -Python $py
 ```
 
 CE/Frozen launchers accept `-Stage Train`, `Evaluate` or `Both`, a split and a metric profile. CE accepts cider/core/full, while the Frozen suite accepts core/full. Run Frozen SCST directly with `Run_GRSF_SCST_Frozen_3Seeds.ps1`. Its defaults are the Frozen CE suite, variants A10/A11/B1/B2/B3 and seeds 49/206/1404. It shares the SCST implementation, automatically resumes last.pt and skips completed runs. The SCST launcher supports `-Frozen`, `-CeRoot`, `-CheckpointName` and `-OutputRoot`. It skips completed SCST runs before requiring the CE checkpoint.
 
 ## 7. Resume and checkpoint provenance
 
-Append `--resume` to the same CE, Frozen CE or SCST command with a compatible `last.pt`. Keep the original run path and configuration. Resume validates settings and source provenance before restoring optimizer, early stopping, epoch and RNG state. Scheduler state is restored when applicable. The source-rename map permits only its recorded before/after hash pairs.
+Append `--resume` to the same CE, Frozen CE or SCST command with a compatible `last.pt`. Keep the original run path and configuration. Resume validates settings and source provenance before restoring optimizer, early stopping, epoch and RNG state. Scheduler state is restored when applicable. If an optional historical source-rename map is absent, changed-source resumes are rejected. Exact configuration matching remains supported.
 
 Predicate pretraining has no resume support. Historical runs whose `last.pt` was removed remain usable through their compatible best checkpoints for evaluation/inference. Choose a new run directory when starting a new experiment. Existing evaluation directories require a matching protocol or a new output path. Suite evaluation supports `-EvalTag` for a separate result directory.
 
@@ -283,6 +308,8 @@ Use a checkpoint with matching RelTR/CLIP provenance. Image inference extracts v
 ```
 
 The local source was checked with unit/synthetic integration tests, selected real checkpoints and small evaluation subsets. Reproducing every historical score on a clean installation remains unverified. Historical visual caches lack revision manifests, and historical last checkpoints were removed. One saved Frozen GSBiF/A11 seed 49 evaluation references a different checkpoint hash from the currently stored best checkpoint. Preserve the original protocol and matching checkpoint when comparing results.
+
+Verification on 2026-12-02 passed the 53-test suite, seven extractor regression cases after the revision fix, 21 CLI help checks, launcher graph-path checks, and a real offline CLIP extraction on one synthetic image. Three existing A11 seed-49 checkpoints loaded strictly and produced finite eval outputs. Verification used Python 3.14.6, PyTorch 2.11.0+cu128 and temporary Transformers 5.25.0 dependencies; requirements retain the recorded Transformers 5.15.1 pin. Full training and full test evaluation were not rerun.
 
 ## License
 

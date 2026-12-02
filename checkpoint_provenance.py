@@ -10,7 +10,10 @@ def resume_config_matches(saved, current):
     current_hashes = current.get("source_hashes")
     if not saved_hashes or not current_hashes:
         return False
-    renames = json.loads(Path(__file__).with_name("checkpoint_source_renames.json").read_text(encoding="ascii"))
+    mapping_path = Path(__file__).with_name("checkpoint_source_renames.json")
+    if not mapping_path.is_file():
+        return False
+    renames = json.loads(mapping_path.read_text(encoding="ascii"))
     other_saved = {key: value for key, value in saved.items() if key != "source_hashes"}
     other_current = {key: value for key, value in current.items() if key != "source_hashes"}
     scorer = other_saved.get("scorer", {})
