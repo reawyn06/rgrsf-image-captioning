@@ -6,18 +6,24 @@ RGRSF sinh chú thích tiếng Anh bằng patch CLIP, ngữ nghĩa quan hệ t�
 
 ## Cấu hình mô hình
 
-| Cấu hình | ID dòng lệnh/checkpoint | GNN | Hợp nhất | Định hướng không gian |
-|---|---|---|---|---|
-| Baseline | B0 | Không | Không | Không áp dụng |
-| Graph-only | B1 | Có | Không | Không áp dụng |
-| GConcat | B2 | Có | Ghép nối | Không áp dụng |
-| GOneF | B3 | Có | Một chiều | Không |
-| BiDirF | A00 | Không | Hai chiều | Không |
-| SBiF | A01 | Không | Hai chiều | Có |
-| GBiF | A10 | Có | Hai chiều | Không |
-| GSBiF | A11 | Có | Hai chiều | Có |
+Tên cấu hình dưới đây theo Bảng 2 của bài báo.
 
-Tên hiển thị trong báo cáo theo bảng trên. Python/PowerShell tiếp tục nhận ID để tương thích checkpoint. Ví dụ `--variant A11` chọn GSBiF, kiến trúc có định hướng đầy đủ. ID lịch sử B4 tương đương kiến trúc GBiF/A10 và được gộp vào A10 trong so sánh tám mô hình. GOneF dùng truy vấn visual đọc semantic theo một chiều. Graph-only vẫn chứa đặc trưng vùng ảnh trong token graph. Spatial guidance là attention bias theo grounding vùng ảnh–patch. Khi tắt bias, graph vẫn giữ thông tin vùng và hình học.
+| Cấu hình | Truyền thông điệp GNN | Định hướng vùng ảnh | Chiến lược sử dụng đặc trưng |
+|---|---|---|---|
+| A00 | Không | Không | Chú ý chéo hai chiều |
+| A01 | Không | Có | Chú ý chéo hai chiều |
+| A10 | Có | Không | Chú ý chéo hai chiều |
+| A11 | Có | Có | Chú ý chéo hai chiều có định hướng vùng ảnh |
+| B0 | Không | Không áp dụng | Visual-only, chuỗi patch |
+| B1 | Có | Không áp dụng | Triplet-only, gồm ngữ nghĩa nhãn, đặc trưng vùng và hình học |
+| B2 | Có | Không áp dụng | Ghép chuỗi patch và chuỗi token bộ ba |
+| B3 | Có | Không | Một chiều, patch truy xuất token bộ ba |
+
+**J** là huấn luyện GNN đồng thời. **F** là pretrain predicate rồi đóng băng. **RGRSF tương ứng A11-F**. A00, A01 và B0 là các đối chứng chung. Năm cấu hình có GNN đều có biến thể J và F, tạo thành 13 cấu hình trong Bảng 4.
+
+Lệnh `--variant` nhận ID gốc. Ví dụ `train_grsf.py --variant A11` huấn luyện A11-J, còn `train_grsf_frozen.py --variant A11 --frozen-gnn ...` huấn luyện A11-F. Chọn trainer SCST tương ứng với mỗi nhánh. B4 được giữ để tương thích như bí danh kiến trúc A10 và được loại khỏi sweep báo cáo.
+
+Tắt định hướng chỉ tắt attention bias, token bộ ba vẫn giữ đặc trưng vùng và hình học. B3 cập nhật nhánh thị giác bằng chú ý một chiều, bộ nhớ decoder vẫn gồm cả chuỗi token bộ ba.
 
 ## Phạm vi thí nghiệm theo báo cáo
 
@@ -177,7 +183,7 @@ Thay ba fingerprint bằng đầu ra builder. Chọn ID và seed theo bảng. L�
 $train = 'features/graph_v2/TRAIN_FINGERPRINT/train'
 $val = 'features/graph_v2/VAL_FINGERPRINT/val'
 $test = 'features/graph_v2/TEST_FINGERPRINT/test'
-$variant = 'A11' # GSBiF
+$variant = 'A11' # A11-J or A11-F
 $seed = 49
 $tag = "${variant}_seed$seed"
 $common = @('--root','.',
@@ -208,7 +214,7 @@ Dự đoán pseudo-label predicate RelTR, che đầu vào predicate trên mọi 
 if ($LASTEXITCODE -ne 0) { throw 'Predicate pretraining failed' }
 ```
 
-Frozen suite năm variant pretrain A11/GSBiF một lần mỗi seed rồi dùng lại bốn khối node, geometry, edge, GNN tương thích cho A10/A11/B1/B2/B3. Ví dụ đang chọn A11. Với variant khác theo suite, dùng checkpoint predicate A11 cùng seed.
+Frozen suite năm variant pretrain A11 một lần mỗi seed rồi dùng lại bốn khối node, geometry, edge, GNN tương thích cho A10/A11/B1/B2/B3. Ví dụ đang chọn A11. Với variant khác theo suite, dùng checkpoint predicate A11 cùng seed.
 
 ### 6.4. CE với GNN đóng băng
 
@@ -218,7 +224,7 @@ $gnn = "runs/predicate/$tag/best_predicate.pt"
 if ($LASTEXITCODE -ne 0) { throw 'Frozen CE failed' }
 ```
 
-Bốn khối pretrained được đóng băng và giữ eval, caption stage nhận embedding predicate thật trở lại. Baseline/BiDirF/SBiF không có GNN và dùng run CE đối chứng tương ứng. Các dòng đó trong bảng Frozen workbook là đối chứng dùng chung.
+Bốn khối pretrained được đóng băng và giữ eval, caption stage nhận embedding predicate thật trở lại. A00/A01/B0 không có GNN và dùng run CE đối chứng tương ứng. Các dòng đó trong bảng Frozen workbook là đối chứng dùng chung.
 
 ### 6.5. SCST hai nhánh
 
@@ -276,7 +282,31 @@ if ($LASTEXITCODE -ne 0) { throw 'Aggregation failed' }
 
 Giữ điểm từng seed và mean/độ lệch chuẩn mẫu ddof=1. Báo cáo ba seed cần đủ ba run. JSON dùng thang gốc, bảng trình bày phía dưới nhân tất cả metric với 100.
 
-## 9. Inference, export và kiểm thử
+## 9. Kết quả trong bài báo
+
+Bảng dưới chép từ **Bảng 4, Mục 4.5** của `RGRSF_TAIMMA_v2_Vi-En.pdf`. Kết quả là **trung bình ± độ lệch chuẩn mẫu của ba seed 49, 206, 1404**, trên Karpathy test. B-4 là BLEU-4, C là CIDEr, S là SPICE. Cả ba metric dùng thang trình bày của bài báo, **nhân 100 so với điểm gốc trong JSON**.
+
+Cột SCST phản ánh lựa chọn checkpoint trong các ứng viên gồm checkpoint CE tại epoch 0 và các epoch fine-tune. A00, A01, B0 được trình bày một lần như đối chứng chung. Số liệu được chép từ bài báo và giữ nguyên lưu ý provenance lịch sử đã nêu ở trên.
+
+| Cấu hình | CE B-4 | CE C | CE S | SCST B-4 | SCST C | SCST S |
+|---|---:|---:|---:|---:|---:|---:|
+| A00 | 35,44 ± 0,43 | 118,84 ± 0,58 | 22,04 ± 0,24 | 39,77 ± 0,26 | 132,19 ± 0,37 | 22,92 ± 0,03 |
+| A01 | 35,45 ± 0,53 | 118,88 ± 0,79 | 21,95 ± 0,09 | 40,01 ± 0,56 | 132,28 ± 0,69 | 22,87 ± 0,13 |
+| A10-J | 35,30 ± 0,53 | 118,20 ± 0,77 | 21,84 ± 0,23 | 39,91 ± 0,13 | 131,83 ± 0,32 | 22,90 ± 0,08 |
+| A10-F | 35,42 ± 0,04 | 118,44 ± 0,64 | 21,96 ± 0,05 | 40,03 ± 0,40 | 132,07 ± 1,31 | 23,02 ± 0,30 |
+| A11-J | 35,04 ± 0,19 | 117,86 ± 0,65 | 21,66 ± 0,14 | 39,44 ± 0,38 | 130,97 ± 0,46 | 22,83 ± 0,08 |
+| **A11-F (RGRSF)** | 35,48 ± 0,26 | 119,01 ± 0,83 | 21,90 ± 0,11 | 40,25 ± 0,61 | 133,32 ± 1,22 | 23,20 ± 0,16 |
+| B0 | 34,68 ± 0,20 | 116,91 ± 0,70 | 21,71 ± 0,10 | 38,16 ± 0,21 | 127,71 ± 0,69 | 21,63 ± 0,14 |
+| B1-J | 32,18 ± 0,48 | 106,37 ± 0,30 | 19,99 ± 0,20 | 36,82 ± 0,32 | 119,03 ± 0,63 | 20,74 ± 0,07 |
+| B1-F | 32,52 ± 0,23 | 105,85 ± 0,62 | 19,89 ± 0,04 | 37,17 ± 0,38 | 118,84 ± 0,76 | 20,64 ± 0,22 |
+| B2-J | 34,54 ± 0,43 | 116,09 ± 0,66 | 21,57 ± 0,07 | 39,46 ± 0,14 | 130,06 ± 0,31 | 22,65 ± 0,08 |
+| B2-F | 35,15 ± 0,27 | 117,60 ± 0,48 | 21,70 ± 0,06 | 40,07 ± 0,12 | 131,58 ± 0,39 | 22,79 ± 0,09 |
+| B3-J | 35,05 ± 0,22 | 117,94 ± 0,23 | 21,72 ± 0,07 | 39,67 ± 0,45 | 130,99 ± 0,23 | 23,01 ± 0,11 |
+| B3-F | 35,40 ± 0,32 | 118,76 ± 0,84 | 21,84 ± 0,21 | 39,64 ± 0,32 | 132,81 ± 0,19 | 22,99 ± 0,23 |
+
+RGRSF (A11-F) có CIDEr trung bình sau SCST cao nhất (133,32 ± 1,22) và SPICE cao nhất (23,20 ± 0,16) trong các cấu hình này. BLEU-4 sau SCST là 40,25 ± 0,61. Đây là số liệu được báo cáo trong bài; chưa xác minh tái tạo chính xác bằng lượt trích xuất mới với confidence 0,3.
+
+## 10. Inference, export và kiểm thử
 
 Inference tự trích xuất patch/quan hệ/grounding, cần checkpoint có provenance RelTR/CLIP phù hợp.
 
@@ -286,7 +316,7 @@ Inference tự trích xuất patch/quan hệ/grounding, cần checkpoint có pro
 & $py -B -m unittest discover -s tests -v
 ```
 
-Đã kiểm tra source bằng unit test, tích hợp dữ liệu giả, checkpoint mẫu và subset nhỏ. Chưa xác minh tái tạo toàn bộ số liệu trên môi trường cài mới. Cache visual lịch sử thiếu manifest revision, last.pt đã xóa. Một kết quả Frozen GSBiF/A11 seed 49 ghi hash khác checkpoint hiện lưu. Khi so sánh cần protocol gốc và checkpoint tương ứng.
+Đã kiểm tra source bằng unit test, tích hợp dữ liệu giả, checkpoint mẫu và subset nhỏ. Chưa xác minh tái tạo toàn bộ số liệu trên môi trường cài mới. Cache visual lịch sử thiếu manifest revision, last.pt đã xóa. Một kết quả Frozen A11-F seed 49 ghi hash khác checkpoint hiện lưu. Khi so sánh cần protocol gốc và checkpoint tương ứng.
 
 Kiểm tra ngày 02/12/2026 đạt bộ test tổng 53 ca, bảy ca extractor sau sửa revision, --help của 21 CLI, truyền đường dẫn graph qua launcher và CLIP thật trên một ảnh giả. Ba checkpoint A11 seed 49 nạp strict và forward eval hữu hạn. Môi trường kiểm tra dùng Python 3.14.6, PyTorch 2.11.0+cu128 và Transformers 5.25.0 trong thư mục dependency tạm; requirements giữ bản ghi Transformers 5.15.1. Chưa chạy lại full training hoặc full test.
 

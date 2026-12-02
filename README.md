@@ -17,20 +17,24 @@ The experiment pipeline follows this order.
 
 ## Model configurations
 
-| Model | CLI/checkpoint ID | GNN | Fusion | Spatial guidance |
-|---|---|---|---|---|
-| Baseline | B0 | No | None | N/A |
-| Graph-only | B1 | Yes | None | N/A |
-| GConcat | B2 | Yes | Concatenation | N/A |
-| GOneF | B3 | Yes | One-directional | No |
-| BiDirF | A00 | No | Bidirectional | No |
-| SBiF | A01 | No | Bidirectional | Yes |
-| GBiF | A10 | Yes | Bidirectional | No |
-| GSBiF | A11 | Yes | Bidirectional | Yes |
+The names below follow Table 2 of the paper.
 
-These are the reporting names used in this README and its result tables. Python and PowerShell commands continue to accept the existing IDs. For example, `--variant A11` selects GSBiF, the guided architecture. The historical ID B4 has the same architecture as GBiF/A10 and is omitted from the eight-model comparison.
+| Configuration | GNN message passing | Region guidance | Feature-use strategy |
+|---|---|---|---|
+| A00 | No | No | Bidirectional cross-attention |
+| A01 | No | Yes | Bidirectional cross-attention |
+| A10 | Yes | No | Bidirectional cross-attention |
+| A11 | Yes | Yes | Bidirectional region-guided cross-attention |
+| B0 | No | N/A | Visual-only, patch sequence |
+| B1 | Yes | N/A | Triplet-only, including label semantics, regional features and geometry |
+| B2 | Yes | N/A | Concatenated patch and triplet-token sequences |
+| B3 | Yes | No | One-directional, patches retrieve triplet tokens |
 
-GOneF uses visual queries to read semantic tokens in one direction. Graph-only still uses region visual features inside its graph tokens. Spatial guidance denotes the region-to-patch attention bias. Region geometry and pooled visual features remain part of graph representations when that bias is disabled.
+**J** denotes joint GNN training. **F** denotes predicate pretraining followed by freezing. The proposed **RGRSF is A11-F**. A00, A01 and B0 are common controls. The five GNN-based configurations each have J and F versions, giving 13 configurations in Table 4.
+
+Use the base ID in `--variant`. For example, `train_grsf.py --variant A11` trains A11-J, while `train_grsf_frozen.py --variant A11 --frozen-gnn ...` trains A11-F. Select the corresponding SCST trainer for that family. B4 is retained as a compatibility alias for A10 and is excluded from the reported sweep.
+
+Disabling region guidance disables the attention bias while retaining regional and geometric features in the triplet tokens. B3 updates the visual branch through one-directional attention and preserves the triplet sequence in decoder memory.
 
 ## Report-aligned experiment scope
 
@@ -198,7 +202,7 @@ Replace all three graph paths below with builder output. Choose a variant ID fro
 $train = 'features/graph_v2/TRAIN_FINGERPRINT/train'
 $val = 'features/graph_v2/VAL_FINGERPRINT/val'
 $test = 'features/graph_v2/TEST_FINGERPRINT/test'
-$variant = 'A11' # GSBiF
+$variant = 'A11' # A11-J or A11-F
 $seed = 49
 $tag = "${variant}_seed$seed"
 $common = @('--root','.',
@@ -229,7 +233,7 @@ For a GNN-based configuration, pretrain predicate prediction on the RelTR pseudo
 if ($LASTEXITCODE -ne 0) { throw 'Predicate pretraining failed' }
 ```
 
-The five-variant Frozen suite pretrains A11/GSBiF once per seed and reuses its compatible node, geometry, edge and GNN blocks for A10, A11, B1, B2 and B3. The example above uses A11. To follow that suite for another variant, use the A11 predicate checkpoint from the same seed.
+The five-variant Frozen suite pretrains A11 once per seed and reuses its compatible node, geometry, edge and GNN blocks for A10, A11, B1, B2 and B3. The example above uses A11. To follow that suite for another variant, use the A11 predicate checkpoint from the same seed.
 
 ### 6.4. Frozen GNN CE
 
@@ -239,7 +243,7 @@ $gnn = "runs/predicate/$tag/best_predicate.pt"
 if ($LASTEXITCODE -ne 0) { throw 'Frozen CE failed' }
 ```
 
-The four pretrained blocks are frozen and remain in evaluation mode during caption training. The caption stage receives the real predicate embeddings again. Baseline, BiDirF and SBiF have no GNN and use their corresponding CE controls. Their rows in the workbook's Frozen comparison are shared controls.
+The four pretrained blocks are frozen and remain in evaluation mode during caption training. The caption stage receives the real predicate embeddings again. A00, A01 and B0 have no GNN and use their corresponding CE controls. Their rows in the workbook's Frozen comparison are shared controls.
 
 ### 6.5. SCST fine-tuning
 
@@ -297,7 +301,31 @@ if ($LASTEXITCODE -ne 0) { throw 'Aggregation failed' }
 
 Aggregation writes per-seed values and mean/sample SD (`ddof=1`). Three-seed reports require all three seeds. JSON metrics use their native scale. The presentation tables below multiply all metrics by 100.
 
-## 9. Image inference, export and tests
+## 9. Results reported in the paper
+
+The following table reproduces **Table 4, Section 4.5** of `RGRSF_TAIMMA_v2_Vi-En.pdf`. Values are **mean ± sample SD over seeds 49, 206 and 1404**, evaluated on the Karpathy test split. B-4 denotes BLEU-4, C denotes CIDEr and S denotes SPICE. All three metrics use the paper's presentation scale, **100 times the native JSON score**.
+
+The SCST column reports checkpoint selection over the CE epoch-0 candidate and the fine-tuned epochs. A00, A01 and B0 are shown once as shared controls. The numbers are transcribed from the paper and retain the historical provenance caveat documented above.
+
+| Configuration | CE B-4 | CE C | CE S | SCST B-4 | SCST C | SCST S |
+|---|---:|---:|---:|---:|---:|---:|
+| A00 | 35.44 ± 0.43 | 118.84 ± 0.58 | 22.04 ± 0.24 | 39.77 ± 0.26 | 132.19 ± 0.37 | 22.92 ± 0.03 |
+| A01 | 35.45 ± 0.53 | 118.88 ± 0.79 | 21.95 ± 0.09 | 40.01 ± 0.56 | 132.28 ± 0.69 | 22.87 ± 0.13 |
+| A10-J | 35.30 ± 0.53 | 118.20 ± 0.77 | 21.84 ± 0.23 | 39.91 ± 0.13 | 131.83 ± 0.32 | 22.90 ± 0.08 |
+| A10-F | 35.42 ± 0.04 | 118.44 ± 0.64 | 21.96 ± 0.05 | 40.03 ± 0.40 | 132.07 ± 1.31 | 23.02 ± 0.30 |
+| A11-J | 35.04 ± 0.19 | 117.86 ± 0.65 | 21.66 ± 0.14 | 39.44 ± 0.38 | 130.97 ± 0.46 | 22.83 ± 0.08 |
+| **A11-F (RGRSF)** | 35.48 ± 0.26 | 119.01 ± 0.83 | 21.90 ± 0.11 | 40.25 ± 0.61 | 133.32 ± 1.22 | 23.20 ± 0.16 |
+| B0 | 34.68 ± 0.20 | 116.91 ± 0.70 | 21.71 ± 0.10 | 38.16 ± 0.21 | 127.71 ± 0.69 | 21.63 ± 0.14 |
+| B1-J | 32.18 ± 0.48 | 106.37 ± 0.30 | 19.99 ± 0.20 | 36.82 ± 0.32 | 119.03 ± 0.63 | 20.74 ± 0.07 |
+| B1-F | 32.52 ± 0.23 | 105.85 ± 0.62 | 19.89 ± 0.04 | 37.17 ± 0.38 | 118.84 ± 0.76 | 20.64 ± 0.22 |
+| B2-J | 34.54 ± 0.43 | 116.09 ± 0.66 | 21.57 ± 0.07 | 39.46 ± 0.14 | 130.06 ± 0.31 | 22.65 ± 0.08 |
+| B2-F | 35.15 ± 0.27 | 117.60 ± 0.48 | 21.70 ± 0.06 | 40.07 ± 0.12 | 131.58 ± 0.39 | 22.79 ± 0.09 |
+| B3-J | 35.05 ± 0.22 | 117.94 ± 0.23 | 21.72 ± 0.07 | 39.67 ± 0.45 | 130.99 ± 0.23 | 23.01 ± 0.11 |
+| B3-F | 35.40 ± 0.32 | 118.76 ± 0.84 | 21.84 ± 0.21 | 39.64 ± 0.32 | 132.81 ± 0.19 | 22.99 ± 0.23 |
+
+RGRSF (A11-F) achieves the highest reported mean SCST CIDEr (133.32 ± 1.22) and SPICE (23.20 ± 0.16) among these configurations. Its SCST BLEU-4 is 40.25 ± 0.61. These are reported values from the paper; exact reproduction with the new confidence-0.3 extraction remains unverified.
+
+## 10. Image inference, export and tests
 
 Use a checkpoint with matching RelTR/CLIP provenance. Image inference extracts visual patches, relations and grounding online.
 
@@ -307,7 +335,7 @@ Use a checkpoint with matching RelTR/CLIP provenance. Image inference extracts v
 & $py -B -m unittest discover -s tests -v
 ```
 
-The local source was checked with unit/synthetic integration tests, selected real checkpoints and small evaluation subsets. Reproducing every historical score on a clean installation remains unverified. Historical visual caches lack revision manifests, and historical last checkpoints were removed. One saved Frozen GSBiF/A11 seed 49 evaluation references a different checkpoint hash from the currently stored best checkpoint. Preserve the original protocol and matching checkpoint when comparing results.
+The local source was checked with unit/synthetic integration tests, selected real checkpoints and small evaluation subsets. Reproducing every historical score on a clean installation remains unverified. Historical visual caches lack revision manifests, and historical last checkpoints were removed. One saved Frozen A11-F seed 49 evaluation references a different checkpoint hash from the currently stored best checkpoint. Preserve the original protocol and matching checkpoint when comparing results.
 
 Verification on 2026-12-02 passed the 53-test suite, seven extractor regression cases after the revision fix, 21 CLI help checks, launcher graph-path checks, and a real offline CLIP extraction on one synthetic image. Three existing A11 seed-49 checkpoints loaded strictly and produced finite eval outputs. Verification used Python 3.14.6, PyTorch 2.11.0+cu128 and temporary Transformers 5.25.0 dependencies; requirements retain the recorded Transformers 5.15.1 pin. Full training and full test evaluation were not rerun.
 
